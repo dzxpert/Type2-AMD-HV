@@ -34,7 +34,7 @@
 #include "npt_hook.h"
 #include "../../core/hv.h"
 #include "../../core/process_cache.h"
-#include "../../shared/shared.h"
+#include "shared/shared.h"
 #include "../../memory/host_pt.h"
 #include "../../util/log.h"
 

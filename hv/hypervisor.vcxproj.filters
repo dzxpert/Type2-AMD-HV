@@ -103,7 +103,10 @@
     <ClInclude Include="src\cpu\cpuid.h">
       <Filter>Header Files\cpu</Filter>
     </ClInclude>
-    <ClInclude Include="src\shared\shared.h">
+    <ClInclude Include="..\shared\shared.h">
+      <Filter>Header Files\shared</Filter>
+    </ClInclude>
+    <ClInclude Include="..\shared\hv_interface.h">
       <Filter>Header Files\shared</Filter>
     </ClInclude>
     <ClInclude Include="src\core\hv.h">
@@ -157,6 +160,9 @@
   </ItemGroup>
   <!-- Assembly Files -->
   <ItemGroup>
+    <MASM Include="..\shared\hv_vmmcall.asm">
+      <Filter>Source Files\asm</Filter>
+    </MASM>
     <MASM Include="src\arch\amd\svm.asm">
       <Filter>Source Files\asm</Filter>
     </MASM>

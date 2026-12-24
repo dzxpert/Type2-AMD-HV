@@ -1,0 +1,197 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{F68BB0B1-6191-8069-DDAB-055D10F0E024}</ProjectGuid>
+    <TemplateGuid>{1bc93793-694f-48fe-9372-81e2b05556fd}</TemplateGuid>
+    <TargetFrameworkVersion>v4.5</TargetFrameworkVersion>
+    <MinimumVisualStudioVersion>12.0</MinimumVisualStudioVersion>
+    <Configuration>Debug</Configuration>
+    <Platform Condition="'$(Platform)' == ''">x64</Platform>
+    <RootNamespace>hypervisor</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup>
+    <_HasWdkToolset Condition="Exists('$(VCTargetsPath)\Platforms\$(Platform)\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props')">true</_HasWdkToolset>
+    <_UseWdkFallback Condition="'$(_HasWdkToolset)' != 'true'">true</_UseWdkFallback>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset Condition="'$(_HasWdkToolset)' == 'true'">WindowsKernelModeDriver10.0</PlatformToolset>
+    <PlatformToolset Condition="'$(_UseWdkFallback)' == 'true'">v145</PlatformToolset>
+    <ConfigurationType Condition="'$(_HasWdkToolset)' == 'true'">Driver</ConfigurationType>
+    <ConfigurationType Condition="'$(_UseWdkFallback)' == 'true'">DynamicLibrary</ConfigurationType>
+    <DriverType>WDM</DriverType>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset Condition="'$(_HasWdkToolset)' == 'true'">WindowsKernelModeDriver10.0</PlatformToolset>
+    <PlatformToolset Condition="'$(_UseWdkFallback)' == 'true'">v145</PlatformToolset>
+    <ConfigurationType Condition="'$(_HasWdkToolset)' == 'true'">Driver</ConfigurationType>
+    <ConfigurationType Condition="'$(_UseWdkFallback)' == 'true'">DynamicLibrary</ConfigurationType>
+    <DriverType>WDM</DriverType>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Condition="'$(_UseWdkFallback)' == 'true'" Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(_UseWdkFallback)' == 'true'">
+    <TargetExt>.sys</TargetExt>
+    <GenerateManifest>false</GenerateManifest>
+    <LinkIncremental>false</LinkIncremental>
+    <WdkKitRoot Condition="'$(WdkKitRoot)' == ''">C:\Program Files (x86)\Windows Kits\10\</WdkKitRoot>
+    <WdkIncRoot>$(WdkKitRoot)Include\$(TargetPlatformVersion)\</WdkIncRoot>
+    <WdkLibRoot>$(WdkKitRoot)Lib\$(TargetPlatformVersion)\km\x64\</WdkLibRoot>
+    <IncludePath>$(WdkIncRoot)km;$(WdkIncRoot)km\crt;$(WdkIncRoot)shared;$(IncludePath)</IncludePath>
+    <LibraryPath>$(WdkLibRoot);$(LibraryPath)</LibraryPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <DebuggerFlavor>DbgengKernelDebugger</DebuggerFlavor>
+    <EnableInf2cat>false</EnableInf2cat>
+    <OutDir Condition="'$(SolutionDir)' != '' and '$(SolutionDir)' != '*Undefined*'">$(SolutionDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <OutDir Condition="'$(SolutionDir)' == '' or '$(SolutionDir)' == '*Undefined*'">$(ProjectDir)..\bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <DebuggerFlavor>DbgengKernelDebugger</DebuggerFlavor>
+    <EnableInf2cat>false</EnableInf2cat>
+    <OutDir Condition="'$(SolutionDir)' != '' and '$(SolutionDir)' != '*Undefined*'">$(SolutionDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <OutDir Condition="'$(SolutionDir)' == '' or '$(SolutionDir)' == '*Undefined*'">$(ProjectDir)..\bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <WarningLevel>Level4</WarningLevel>
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <DriverSign>
+      <FileDigestAlgorithm>sha256</FileDigestAlgorithm>
+    </DriverSign>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <WarningLevel>Level4</WarningLevel>
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <DriverSign>
+      <FileDigestAlgorithm>sha256</FileDigestAlgorithm>
+    </DriverSign>
+  </ItemDefinitionGroup>
+  <!-- WDM driver settings when building with standard MSVC toolset (v145 fallback) -->
+  <ItemDefinitionGroup Condition="'$(_UseWdkFallback)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>_WIN64;_AMD64_;AMD64;WINNT=1;_WIN32_WINNT=0x0A00;WINVER=0x0A00;NTDDI_VERSION=0x0A000010;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">DBG=1;DEPRECATE_DDK_FUNCTIONS=1;MSC_NOOPT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Release'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>false</ExceptionHandling>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
+      <CallingConvention>StdCall</CallingConvention>
+      <AdditionalOptions>/kernel /d2epilogunwind %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="'$(Configuration)'=='Debug'">/homeparams %(AdditionalOptions)</AdditionalOptions>
+      <SupportJustMyCode>false</SupportJustMyCode>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>ntoskrnl.lib;hal.lib;wmilib.lib;BufferOverflowFastFailK.lib</AdditionalDependencies>
+      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <SubSystem>Native</SubSystem>
+      <Driver>Driver</Driver>
+      <EntryPointSymbol>GsDriverEntry</EntryPointSymbol>
+      <MinimumRequiredVersion>10.00</MinimumRequiredVersion>
+      <Version>10.0</Version>
+      <SetChecksum>true</SetChecksum>
+      <MergeSections>_TEXT=.text;_PAGE=PAGE</MergeSections>
+      <AdditionalOptions>/kernel /IGNORE:4198,4010,4037,4039,4065,4070,4078,4087,4089,4221,4108,4088,4218,4235 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <!-- Source Files -->
+  <ItemGroup>
+    <ClCompile Include="src\arch\amd\idt.c" />
+    <ClCompile Include="src\arch\amd\npt_hook.c" />
+    <ClCompile Include="src\driver.c" />
+    <ClCompile Include="src\core\hv.c" />
+    <ClCompile Include="src\core\vcpu.c" />
+    <ClCompile Include="src\core\broadcast.c" />
+    <ClCompile Include="src\core\process_cache.c" />
+    <ClCompile Include="src\arch\amd\svm.c">
+      <ObjectFileName>$(IntDir)amd_svm.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\arch\amd\npt.c" />
+    <ClCompile Include="src\arch\amd\msr.c">
+      <ObjectFileName>$(IntDir)amd_msr.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\arch\amd\vmexit.c">
+      <ObjectFileName>$(IntDir)amd_vmexit.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\memory\fwa.c" />
+    <ClCompile Include="src\memory\host_pt.c" />
+    <ClCompile Include="src\memory\mtrr.c" />
+  </ItemGroup>
+  <!-- Header Files -->
+  <ItemGroup>
+    <ClInclude Include="..\shared\shared.h" />
+    <ClInclude Include="..\shared\hv_interface.h" />
+    <ClInclude Include="src\arch\amd\idt.h" />
+    <ClInclude Include="src\arch\amd\npt_hook.h" />
+    <ClInclude Include="src\cpu\ia32.h" />
+    <ClInclude Include="src\cpu\cpuid.h" />
+    <ClInclude Include="src\memory\fwa.h" />
+    <ClInclude Include="src\memory\host_pt.h" />
+    <ClInclude Include="src\core\hv.h" />
+    <ClInclude Include="src\core\vcpu.h" />
+    <ClInclude Include="src\core\broadcast.h" />
+    <ClInclude Include="src\core\process_cache.h" />
+    <ClInclude Include="src\arch\amd\svm.h" />
+    <ClInclude Include="src\arch\amd\npt.h" />
+    <ClInclude Include="src\arch\amd\msr.h" />
+    <ClInclude Include="src\arch\amd\vmexit.h" />
+    <ClInclude Include="src\memory\paging.h" />
+    <ClInclude Include="src\memory\mtrr.h" />
+    <ClInclude Include="src\util\util.h" />
+    <ClInclude Include="src\util\log.h" />
+  </ItemGroup>
+  <!-- Assembly Files -->
+  <ItemGroup>
+    <MASM Include="..\shared\hv_vmmcall.asm" />
+    <MASM Include="src\arch\amd\idt_handlers.asm" />
+    <MASM Include="src\arch\amd\svm.asm" />
+  </ItemGroup>
+  <!-- INF -->
+  <ItemGroup Condition="'$(_HasWdkToolset)' == 'true'">
+    <FilesToPackage Include="$(TargetPath)" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Condition="'$(_UseWdkFallback)' == 'true'" Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
+  </ImportGroup>
+</Project>

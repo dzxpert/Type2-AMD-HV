@@ -28,7 +28,7 @@
 #include "../../core/vcpu.h"
 #include "../../core/hv.h"
 #include "../../cpu/cpuid.h"
-#include "../../shared/shared.h"
+#include "shared/hv_interface.h"
 #include "../../util/util.h"
 #include "../../util/log.h"
 #include "../../memory/mtrr.h"
@@ -388,16 +388,13 @@ SvmTerminateCpu(
     _Inout_ PVCPU_CONTEXT Vcpu
     )
 {
-    HV_HYPERCALL_REQUEST Req;
-
     /*
-     * Issue VMMCALL to trigger clean devirtualization. The exit handler
-     * (SvmiHandleStopHv) clears EFER.SVME, zeroes VM_HSAVE_PA, restores
-     * guest state, and exits the VMRUN loop via iretq back here.
+     * Issue VMMCALL via the shared hypercall interface to trigger clean
+     * devirtualization. The exit handler (SvmiHandleStopHv) clears EFER.SVME,
+     * zeroes VM_HSAVE_PA, restores guest state, and exits the VMRUN loop
+     * via iretq back here.
      */
-    Req.Magic = HV_HYPERCALL_MAGIC;
-    Req.Code  = HvCallDevirtualize;
-    AsmSvmVmmcall(Req.Value, 0);
+    HvDevirtualize();
 
     HvLog("SvmTerminateCpu: CPU %u devirtualized\n", Vcpu->CpuIndex);
 }

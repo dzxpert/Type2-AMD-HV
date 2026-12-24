@@ -10,20 +10,28 @@
  *   RDX = pointer to parameter struct (guest VA, or 0 if none)
  *   RAX = status return (HV_STATUS_*)
  *
- * Usermode invocation:
- *   extern void __vmmcall(UINT64 rcx, void* rdx);  // asm: vmmcall; ret
+ * Combined interface:
+ *   Include "shared/hv_interface.h" (which includes this header) and link
+ *   shared/hv_vmmcall.asm from both kernel-mode (/hv) and user-mode (/um).
  */
 #pragma once
 
 #ifdef _KERNEL_MODE
 #include <ntddk.h>
 #else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 typedef unsigned __int64 UINT64;
 typedef unsigned int     UINT32;
 typedef unsigned short   UINT16;
 typedef unsigned char    UINT8;
 typedef UINT64           SIZE_T;
+#endif
+
+#ifdef __cplusplus
+extern "C" {
 #endif
 
 #define HV_HYPERCALL_MAGIC  0x56414343  /* "VACC" */
@@ -151,3 +159,7 @@ typedef struct _HV_HIDE_PROCESS_MEMORY_REQUEST {
     UINT32 PagesHidden;     /* Out: pages hidden */
     UINT32 _Pad;
 } HV_HIDE_PROCESS_MEMORY_REQUEST, *PHV_HIDE_PROCESS_MEMORY_REQUEST;
+
+#ifdef __cplusplus
+}
+#endif
