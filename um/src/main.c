@@ -6,6 +6,7 @@
 
 #include "shared/hv_interface.h"
 
+#include <intrin.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,10 +115,65 @@ TestSharedAbiLayout(
     LOG_PASS("SharedAbi.Layout", "All shared struct sizes and bit-packing verified");
 }
 
+typedef struct _ENV_INFO {
+    char CpuVendor[13];
+    char HvVendor[13];
+    BOOL HvPresent;
+    BOOL SvmSupported;
+    BOOL NptSupported;
+    BOOL NripSaveSupported;
+} ENV_INFO;
+
+static
+VOID
+QueryEnvironmentInfo(
+    _Out_ ENV_INFO* Info
+    )
+{
+    int CpuInfo[4] = { 0 };
+    UINT32 MaxExtLeaf = 0;
+
+    memset(Info, 0, sizeof(*Info));
+
+    __cpuid(CpuInfo, 0);
+    memcpy(Info->CpuVendor + 0, &CpuInfo[1], 4);
+    memcpy(Info->CpuVendor + 4, &CpuInfo[3], 4);
+    memcpy(Info->CpuVendor + 8, &CpuInfo[2], 4);
+    Info->CpuVendor[12] = '\0';
+
+    __cpuid(CpuInfo, 1);
+    Info->HvPresent = ((CpuInfo[2] & (1 << 31)) != 0);
+
+    if (Info->HvPresent)
+    {
+        __cpuid(CpuInfo, 0x40000000);
+        memcpy(Info->HvVendor + 0, &CpuInfo[1], 4);
+        memcpy(Info->HvVendor + 4, &CpuInfo[2], 4);
+        memcpy(Info->HvVendor + 8, &CpuInfo[3], 4);
+        Info->HvVendor[12] = '\0';
+    }
+
+    __cpuid(CpuInfo, (int)0x80000000U);
+    MaxExtLeaf = (UINT32)CpuInfo[0];
+
+    if (MaxExtLeaf >= 0x80000001U)
+    {
+        __cpuid(CpuInfo, (int)0x80000001U);
+        Info->SvmSupported = ((CpuInfo[2] & (1 << 2)) != 0);
+    }
+
+    if (MaxExtLeaf >= 0x8000000AU)
+    {
+        __cpuid(CpuInfo, (int)0x8000000AU);
+        Info->NptSupported      = ((CpuInfo[3] & (1 << 0)) != 0);
+        Info->NripSaveSupported = ((CpuInfo[3] & (1 << 3)) != 0);
+    }
+}
+
 static
 BOOL
 TestPingAndProbe(
-    VOID
+    _In_ const ENV_INFO* Env
     )
 {
     HV_HYPERCALL_REQUEST Req = HvMakeHypercallRequest(HvCallPing);
@@ -128,6 +184,21 @@ TestPingAndProbe(
     {
         LOG_SKIP("HvCallPing",
                  "VMMCALL raised exception 0x%08lX (hypervisor not active)", Exc);
+        return FALSE;
+    }
+
+    if (Status == 0xFFFFFFFFU)
+    {
+        if (Env->HvPresent)
+        {
+            LOG_SKIP("HvCallPing",
+                     "VMMCALL returned 0xFFFFFFFF from hypervisor '%s' (Type2-AMD-HV not active on this CPU)",
+                     Env->HvVendor[0] ? Env->HvVendor : "unknown");
+        }
+        else
+        {
+            LOG_FAIL("HvCallPing", "Returned 0xFFFFFFFF (unexpected non-HV response)");
+        }
         return FALSE;
     }
 
@@ -550,6 +621,7 @@ main(
     BOOL SkipHide = FALSE;
     BOOL RunDevirt = FALSE;
     BOOL HvActive = FALSE;
+    ENV_INFO Env;
     UINT64 SelfCr3 = 0;
     UINT64 SystemCr3 = 0;
     int i;
@@ -581,11 +653,21 @@ main(
         }
     }
 
+    QueryEnvironmentInfo(&Env);
+
     printf("=== Type2-AMD-HV Usermode Hypercall Test Suite ===\n");
+    printf("CPU: %s | SVM: %s | NPT: %s | NRIP: %s | CPUID HV: %s%s%s\n",
+           Env.CpuVendor,
+           Env.SvmSupported ? "yes" : "no",
+           Env.NptSupported ? "yes" : "no",
+           Env.NripSaveSupported ? "yes" : "no",
+           Env.HvPresent ? "yes (" : "no",
+           Env.HvPresent ? (Env.HvVendor[0] ? Env.HvVendor : "unknown") : "",
+           Env.HvPresent ? ")" : "");
 
     TestSharedAbiLayout();
 
-    HvActive = TestPingAndProbe();
+    HvActive = TestPingAndProbe(&Env);
     if (!HvActive)
     {
         if (RequireHv)
