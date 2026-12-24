@@ -220,7 +220,6 @@ NptHookInstall(
 
     if (TargetPa == 0)
     {
-        HvLog("NptHookInstall: GVA 0x%llX translation failed\n", TargetVa);
         return FALSE;
     }
 
@@ -230,7 +229,6 @@ NptHookInstall(
     if (Entry == NULL)
     {
         NptHookUnlock();
-        HvLog("NptHookInstall: no free hook slots\n");
         return FALSE;
     }
 
@@ -245,7 +243,6 @@ NptHookInstall(
     if (PteMain == NULL || PteHooks == NULL)
     {
         NptHookUnlock();
-        HvLog("NptHookInstall: PDE split failed for PA 0x%llX\n", TargetPa);
         return FALSE;
     }
 
@@ -354,15 +351,6 @@ NptHookInstall(
     Entry->Used = TRUE;
 
     NptHookUnlock();
-
-    HvLog("NptHookInstall: PA=0x%llX origPFN=0x%llX shadowPFN=0x%llX\n",
-          TargetPa, PteMain->PageFrameNumber, Entry->ShadowPage.Pfn);
-    HvLog("NptHookInstall: mainPTE=0x%llX hooksPTE=0x%llX\n",
-          PteMain->Value, PteHooks->Value);
-    HvLog("NptHookInstall: shadow byte0=0x%02X byte1=0x%02X byte2=0x%02X\n",
-          ((PUCHAR)Entry->ShadowPage.Va)[PatchOffset],
-          PatchLen > 1 ? ((PUCHAR)Entry->ShadowPage.Va)[PatchOffset+1] : 0,
-          PatchLen > 2 ? ((PUCHAR)Entry->ShadowPage.Va)[PatchOffset+2] : 0);
 
     return TRUE;
 }
@@ -581,8 +569,27 @@ NptHideGuestMemory(
         if (PteMain->PageFrameNumber == (Npt->DummyPagePa >> 12))
             continue;
 
-        HvLog("NptHideGuest: VA=0x%llX PA=0x%llX origPFN=0x%llX dummyPFN=0x%llX\n",
-              CurrentVa, Pa, PteMain->PageFrameNumber, Npt->DummyPagePa >> 12);
+        /* On a fresh 2MB split in npt_hooks, clear NX on surrounding
+         * PTEs so executing nearby code in the same 2MB block doesn't
+         * ping-pong back to npt_main on every page crossing. */
+        {
+            NPT_ADDRESS Addr;
+            PNPT_PTE PtBase;
+            INT32 SampleIdx;
+            INT32 k;
+
+            Addr.Value = Pa;
+            PtBase = PteHooks - Addr.PtIndex;
+            SampleIdx = (Addr.PtIndex + 1) & 0x1FF;
+            if (PtBase[SampleIdx].ExecuteDisable == 1)
+            {
+                for (k = 0; k < 512; k++)
+                {
+                    if (k != (INT32)Addr.PtIndex)
+                        PtBase[k].ExecuteDisable = 0;
+                }
+            }
+        }
 
         PteHooks->PageFrameNumber = PteMain->PageFrameNumber;
         PteHooks->ExecuteDisable = 0;
@@ -619,12 +626,8 @@ NptHideHypervisorPages(
         Hidden = NptHideMemory(
             Npt,
             g_HvContext.VcpuArray,
-            (SIZE_T)g_HvContext.CpuCount * sizeof(VCPU_CONTEXT));
+            ROUND_TO_PAGES((SIZE_T)g_HvContext.CpuCount * sizeof(VCPU_CONTEXT)));
 
-        HvLog("HideHV: VcpuArray %p (%u bytes) -> %d pages\n",
-              g_HvContext.VcpuArray,
-              g_HvContext.CpuCount * (UINT32)sizeof(VCPU_CONTEXT),
-              Hidden);
         Total += Hidden;
     }
 
@@ -651,8 +654,6 @@ NptHideHypervisorPages(
         }
     }
 
-    HvLog("HideHV: per-CPU stacks+vcores -> %d cumulative pages\n", Total);
-
     /*
      * 3. Host IDT.
      */
@@ -662,7 +663,6 @@ NptHideHypervisorPages(
             Npt,
             g_HvContext.HostIdt,
             IDT_ENTRY_COUNT * sizeof(IDT_GATE_64));
-        HvLog("HideHV: HostIDT -> %d pages\n", Hidden);
         Total += Hidden;
     }
 
@@ -675,7 +675,6 @@ NptHideHypervisorPages(
             Npt,
             g_HostPageTables,
             sizeof(HOST_PAGE_TABLES));
-        HvLog("HideHV: HostPT -> %d pages\n", Hidden);
         Total += Hidden;
     }
 
@@ -697,7 +696,6 @@ NptHideHypervisorPages(
      * host IDT, host PT, stacks) are already hidden above.
      */
 
-    HvLog("HideHV: total %d pages hidden\n", Total);
     return Total;
 }
 
@@ -743,9 +741,6 @@ NptHideDriverImage(
         return 0;
 
     Hidden = NptHideMemory(Npt, Base, (SIZE_T)SizeOfImage);
-
-    HvLog("HideHV: DriverImage %p (%u KB) -> %d pages\n",
-          Base, SizeOfImage >> 10, Hidden);
 
     g_DriverImageHidden = TRUE;
     return Hidden;

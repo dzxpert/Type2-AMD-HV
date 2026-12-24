@@ -181,6 +181,7 @@ SvmiSetupGuest(
     Vmcb->StateSave.Cr2 = __readcr2();
     Vmcb->StateSave.Cr3 = __readcr3();
     Vmcb->StateSave.Cr4 = __readcr4();
+    Vmcb->StateSave.Dr7 = 0x400;
     Vmcb->StateSave.Efer = __readmsr(MSR_IA32_EFER);
     Vmcb->StateSave.GPat = __readmsr(MSR_IA32_PAT);
 
@@ -212,6 +213,7 @@ SvmiSetupGuest(
 
     /* GPRs - VMRUN loads RAX from the VMCB; the rest are restored by
      * the asm loop's push/pop from this struct. */
+    Vmcb->StateSave.Rax    = StartContext->Rax;
     Vcore->GuestContext.Rax = StartContext->Rax;
     Vcore->GuestContext.Rcx = StartContext->Rcx;
     Vcore->GuestContext.Rdx = StartContext->Rdx;
@@ -243,9 +245,9 @@ SvmiSetupGuest(
     /* Load host IDT - VMRUN saves IDTR, VMEXIT restores it. */
     SvmLoadHostIdt(g_HvContext.HostIdt);
 
-    /* VM_HSAVE_PA must point to a host save page before VMRUN.
-     * Vol 2 §15.5 p.449. The save format is opaque to software. */
-    __writemsr(MSR_VM_HSAVE_PA, Vcore->HostVmcbPa);
+    /* VM_HSAVE_PA must point to a dedicated host save page (separate from
+     * HostVmcbPa used for VMSAVE/VMLOAD). Vol 2 §15.5 p.449. */
+    __writemsr(MSR_VM_HSAVE_PA, Vcore->HsavePa);
 
     /* VMSAVE host VMCB: snapshot host hidden state for VMLOAD after #VMEXIT. */
     __svm_vmsave(Vcore->HostVmcbPa);
@@ -278,9 +280,10 @@ SvmAllocateCpu(
 
     RtlZeroMemory(Vcore, sizeof(SVM_VCORE));
 
-    /* Compute physical addresses for VMCBs and MSR PM */
+    /* Compute physical addresses for VMCBs, HSAVE area, and MSR PM */
     Vcore->GuestVmcbPa = UtilPaFromVa(&Vcore->GuestVmcb);
     Vcore->HostVmcbPa  = UtilPaFromVa(&Vcore->HostVmcb);
+    Vcore->HsavePa     = UtilPaFromVa(Vcore->HsaveArea);
     Vcore->Self         = Vcore;
 
     /* Set up the MSR permission map (intercept EFER + VM_HSAVE_PA) */
@@ -350,6 +353,8 @@ SvmVirtualizeCpu(
         return STATUS_SUCCESS;
     }
 
+    HvLog("SvmVirtualizeCpu: CPU %u entering VMRUN loop\n", Vcpu->CpuIndex);
+
     /* Set up the guest VMCB from the captured context */
     SvmiSetupGuest(
         Vcore,
@@ -364,8 +369,6 @@ SvmVirtualizeCpu(
      */
     Vcpu->Virtualized = TRUE;
 
-    HvLog("SvmVirtualizeCpu: CPU %u entering VMRUN loop\n", Vcpu->CpuIndex);
-
     /*
      * Enter the VMRUN loop. RSP is switched to the vcore host stack.
      * The argument is a pointer to the GuestVmcbPa field within the vcore.
@@ -374,11 +377,18 @@ SvmVirtualizeCpu(
     AsmSvmLaunchVm(&Vcore->GuestVmcbPa);
 
     /*
-     * If we reach here, the VMRUN loop exited via iretq (devirtualize).
-     * CPU is back to native mode.
+     * If we reach here, the VMRUN loop exited via iretq (devirtualize or
+     * SVM_EXIT_INVALID). CPU is back to native mode.
      */
-    HvLog("SvmVirtualizeCpu: CPU %u exited VMRUN loop\n", Vcpu->CpuIndex);
     Vcpu->Virtualized = FALSE;
+    if (Vcore->GuestVmcb.Control.ExitCode == SVM_EXIT_INVALID)
+    {
+        HvLog("SvmVirtualizeCpu: CPU %u VMRUN failed (SVM_EXIT_INVALID)\n",
+              Vcpu->CpuIndex);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    HvLog("SvmVirtualizeCpu: CPU %u exited VMRUN loop\n", Vcpu->CpuIndex);
 
     return STATUS_SUCCESS;
 }

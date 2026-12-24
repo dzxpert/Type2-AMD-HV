@@ -112,6 +112,11 @@ BroadcastVirtualize(
     HvLog("BroadcastVirtualize: %ld / %u CPUs entered backend\n",
           Ctx.SuccessCount, CpuCount);
 
+    if (Ctx.SuccessCount < (LONG)CpuCount)
+    {
+        return STATUS_UNSUCCESSFUL;
+    }
+
     return STATUS_SUCCESS;
 }
 

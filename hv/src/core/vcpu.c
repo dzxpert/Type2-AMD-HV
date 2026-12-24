@@ -17,8 +17,10 @@ VcpuAllocateAll(
 
     *VcpuArray = NULL;
 
+    /* Allocate full page(s) so NptHideHypervisorPages never zeroes
+     * unrelated Windows NonPagedPool objects sharing the same 4 KB page. */
     Array = (PVCPU_CONTEXT)UtilAllocatePool(
-                CpuCount * sizeof(VCPU_CONTEXT)
+                ROUND_TO_PAGES(CpuCount * sizeof(VCPU_CONTEXT))
                 );
 
     if (Array == NULL)

@@ -198,7 +198,7 @@ FwaInitialize(
 
     ExFreePool(Pmr);
 
-    g_Fwa.Initialized = TRUE;
+    g_Fwa.Initialized = (g_Fwa.RangeCount > 0);
 
     HvLog("FwaInitialize: found %llu ranges, %u total pages (%u MB)\n",
           g_Fwa.RangeCount, FwaPagesTotal(),

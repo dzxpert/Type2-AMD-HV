@@ -234,11 +234,17 @@ HostPtGva2Gpa(
     UINT64 PrevCr3, Pa;
 
     PrevCr3 = __readcr3();
-    __writecr3(g_HostCr3);
+    if (PrevCr3 != g_HostCr3)
+    {
+        __writecr3(g_HostCr3);
+    }
 
     Pa = HostPtiGva2GpaEx(GuestCr3, Gva);
 
-    __writecr3(PrevCr3);
+    if (PrevCr3 != g_HostCr3)
+    {
+        __writecr3(PrevCr3);
+    }
     return Pa;
 }
 

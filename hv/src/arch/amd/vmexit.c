@@ -129,7 +129,7 @@ SvmiUpdateProcessCache(
      * On the first call, walk the entire ActiveProcessLinks list and
      * pre-populate the cache with every running process.
      */
-    if (!g_ProcessCache.Initialized)
+    if (InterlockedCompareExchange(&g_ProcessCache.Initialized, 1, 0) == 0)
     {
         UINT64 InitialEprocess;
         UINT64 StartLink;
@@ -138,14 +138,16 @@ SvmiUpdateProcessCache(
         UINT32 OffsetPid;
         UINT32 Iterations;
 
-        g_ProcessCache.Initialized = 1;
-
         InitialEprocess = g_HvContext.SystemEprocess;
         OffsetLinks = g_DynOffsets.EprocessActiveProcessLinks;
         OffsetPid   = g_DynOffsets.EprocessUniqueProcessId;
 
         if (InitialEprocess == 0 || OffsetLinks == 0)
             return;
+
+        /* Seed System process (PID 4) directly since the loop below walks
+         * from StartLink->Flink until returning to StartLink. */
+        ProcessCacheUpdate(InitialEprocess, g_HvContext.SystemCr3, 4);
 
         StartLink   = InitialEprocess + OffsetLinks;
         CurrentLink = 0;
@@ -156,20 +158,23 @@ SvmiUpdateProcessCache(
              CurrentLink && CurrentLink != StartLink && Iterations < 10000;
              Iterations++)
         {
-            UINT64 Eprocess = CurrentLink - OffsetLinks;
-            UINT64 WalkPid  = 0;
-
-            SvmiReadKernelPtr((PVOID)(Eprocess + OffsetPid),
-                              &WalkPid, sizeof(UINT64));
-
-            if (WalkPid != 0)
+            if (CurrentLink != g_DynOffsets.PsActiveProcessHead)
             {
-                UINT64 Dtb = 0;
-                SvmiReadKernelPtr(
-                    (PVOID)(Eprocess + g_DynOffsets.EprocessDirectoryTableBase),
-                    &Dtb, sizeof(UINT64));
+                UINT64 Eprocess = CurrentLink - OffsetLinks;
+                UINT64 WalkPid  = 0;
 
-                ProcessCacheUpdate(Eprocess, Dtb, (UINT32)WalkPid);
+                SvmiReadKernelPtr((PVOID)(Eprocess + OffsetPid),
+                                  &WalkPid, sizeof(UINT64));
+
+                if (WalkPid != 0)
+                {
+                    UINT64 Dtb = 0;
+                    SvmiReadKernelPtr(
+                        (PVOID)(Eprocess + g_DynOffsets.EprocessDirectoryTableBase),
+                        &Dtb, sizeof(UINT64));
+
+                    ProcessCacheUpdate(Eprocess, Dtb, (UINT32)WalkPid);
+                }
             }
 
             SvmiReadKernelPtr((PVOID)CurrentLink,
@@ -217,18 +222,6 @@ SvmiHandleNpf(
     HooksNcr3      = g_HvContext.NptHooksNcr3;
     Npt            = (PNPT_CONTEXT)g_HvContext.SharedNptContext;
 
-    {
-        static volatile LONG NpfLogCount = 0;
-        if (InterlockedIncrement(&NpfLogCount) <= 20)
-        {
-            HvLog("NPF: GPA=0x%llX info=0x%llX P=%d W=%d X=%d ncr3=%s\n",
-                  FaultGpa, ExitInfo.Value,
-                  (int)ExitInfo.Present, (int)ExitInfo.ReadWrite,
-                  (int)ExitInfo.Execute,
-                  (Control->NCr3 == MainNcr3) ? "main" : "hooks");
-        }
-    }
-
     /* NPF re-executes the faulting instruction - suppress NRip advance */
     Vcore->Storage.StopNrip = 1;
 
@@ -262,7 +255,10 @@ SvmiHandleNpf(
             ? &Npt->Sets[NPT_TABLE_HOOKS]
             : &Npt->Sets[NPT_TABLE_MAIN];
 
-        NptAssignPte(Set, Npt, FaultGpa, TRUE, TRUE, !IsHooksTable);
+        if (NptAssignPte(Set, Npt, FaultGpa, TRUE, TRUE, !IsHooksTable) == NULL)
+        {
+            SvmiInjectException(Vcore, EXCEPTION_VECTOR_GP, TRUE, TRUE);
+        }
         return;
     }
 
@@ -339,16 +335,6 @@ SvmHandleVmexit(
         Control->TlbControl = SVM_TLB_CONTROL_FLUSH_GUEST;
     }
 
-    /*
-     * Update process cache on NPT faults. Tracks the live VMCB CR3
-     * for every actively-running process, handling EAC CR3 shuffling
-     * for external read/write operations.
-     */
-    if (Control->ExitCode == SVM_EXIT_NPF)
-    {
-        SvmiUpdateProcessCache(Vcore->GuestVmcb.StateSave.Cr3, CpuIdx);
-    }
-
     /* Dispatch on EXITCODE (Vol 2 §15.7.1 p.456). See Table C-1 p.607. */
     switch (Control->ExitCode)
     {
@@ -368,6 +354,11 @@ SvmHandleVmexit(
         break;
 
     case SVM_EXIT_INVALID:
+        if (CpuIdx < g_HvContext.CpuCount && g_HvContext.VcpuArray != NULL)
+        {
+            g_HvContext.VcpuArray[CpuIdx].Virtualized = FALSE;
+        }
+        Vcore->Storage.StopNrip = 1;
         Vcore->Storage.StopHv = 1;
         break;
 
@@ -497,15 +488,6 @@ SvmiHandleVmmcall(
     /* Validate magic - reject non-hypervisor VMMCALL attempts. */
     if (Request.Magic != HV_HYPERCALL_MAGIC)
     {
-        {
-            static volatile LONG VmmcallLogCount = 0;
-            if (InterlockedIncrement(&VmmcallLogCount) <= 3)
-            {
-                HvLog("VMMCALL: non-magic RCX=0x%llX RIP=0x%llX CR3=0x%llX\n",
-                      Request.Value, Vcore->GuestVmcb.StateSave.Rip,
-                      Vcore->GuestVmcb.StateSave.Cr3);
-            }
-        }
         SvmiInjectException(Vcore, EXCEPTION_VECTOR_UD, FALSE, TRUE);
         return;
     }
@@ -656,38 +638,57 @@ SvmiHandleVmmcall(
         {
             UINT32 OffsetLinks = g_DynOffsets.EprocessActiveProcessLinks;
             UINT32 OffsetPid   = g_DynOffsets.EprocessUniqueProcessId;
-            UINT64 StartLink   = g_HvContext.SystemEprocess + OffsetLinks;
+            UINT64 SysEproc    = g_HvContext.SystemEprocess;
+            UINT64 SysPid      = 0;
+            UINT64 StartLink   = SysEproc + OffsetLinks;
             UINT64 CurrentLink = 0;
             UINT32 Iterations;
 
-            SvmiReadKernelPtr((PVOID)StartLink,
-                              &CurrentLink, sizeof(UINT64));
-
             Req->Eprocess = 0;
             Vcore->GuestVmcb.StateSave.Rax = HV_STATUS_INVALID_PARAMETER;
+
+            /* Check SystemEprocess itself before walking ActiveProcessLinks. */
+            if (SysEproc != 0)
+            {
+                SvmiReadKernelPtr((PVOID)(SysEproc + OffsetPid),
+                                  &SysPid, sizeof(UINT64));
+                if ((UINT32)SysPid == Req->ProcessId)
+                {
+                    Req->Eprocess = SysEproc;
+                    Vcore->GuestVmcb.StateSave.Rax = HV_STATUS_SUCCESS;
+                    ProcessCacheUpdate(SysEproc, g_HvContext.SystemCr3, (UINT32)SysPid);
+                    break;
+                }
+            }
+
+            SvmiReadKernelPtr((PVOID)StartLink,
+                              &CurrentLink, sizeof(UINT64));
 
             for (Iterations = 0;
                  CurrentLink && CurrentLink != StartLink && Iterations < 10000;
                  Iterations++)
             {
-                UINT64 Eprocess = CurrentLink - OffsetLinks;
-                UINT64 Pid = 0;
-
-                SvmiReadKernelPtr((PVOID)(Eprocess + OffsetPid),
-                                  &Pid, sizeof(UINT64));
-
-                if ((UINT32)Pid == Req->ProcessId)
+                if (CurrentLink != g_DynOffsets.PsActiveProcessHead)
                 {
-                    UINT64 Dtb = 0;
+                    UINT64 Eprocess = CurrentLink - OffsetLinks;
+                    UINT64 Pid = 0;
 
-                    Req->Eprocess = Eprocess;
-                    Vcore->GuestVmcb.StateSave.Rax = HV_STATUS_SUCCESS;
+                    SvmiReadKernelPtr((PVOID)(Eprocess + OffsetPid),
+                                      &Pid, sizeof(UINT64));
 
-                    SvmiReadKernelPtr(
-                        (PVOID)(Eprocess + g_DynOffsets.EprocessDirectoryTableBase),
-                        &Dtb, sizeof(UINT64));
-                    ProcessCacheUpdate(Eprocess, Dtb, (UINT32)Pid);
-                    break;
+                    if ((UINT32)Pid == Req->ProcessId)
+                    {
+                        UINT64 Dtb = 0;
+
+                        Req->Eprocess = Eprocess;
+                        Vcore->GuestVmcb.StateSave.Rax = HV_STATUS_SUCCESS;
+
+                        SvmiReadKernelPtr(
+                            (PVOID)(Eprocess + g_DynOffsets.EprocessDirectoryTableBase),
+                            &Dtb, sizeof(UINT64));
+                        ProcessCacheUpdate(Eprocess, Dtb, (UINT32)Pid);
+                        break;
+                    }
                 }
 
                 SvmiReadKernelPtr((PVOID)CurrentLink,
@@ -954,11 +955,15 @@ SvmiHandleStopHv(
     StateSave = &Vcore->GuestVmcb.StateSave;
 
     /* Set return value for the caller */
-    Vcore->GuestContext.Rax = HV_STATUS_SUCCESS;
+    Vcore->GuestContext.Rax = (Control->ExitCode == SVM_EXIT_INVALID)
+                                  ? HV_STATUS_NOT_SUPPORTED
+                                  : HV_STATUS_SUCCESS;
 
     /* Fill machine frame for iretq */
     Frame = &Vcore->MachineFrame;
-    Frame->Rip     = Control->NRip;
+    Frame->Rip     = (Control->ExitCode == SVM_EXIT_INVALID)
+                         ? StateSave->Rip
+                         : Control->NRip;
     Frame->Cs      = Vcore->GuestVmcb.StateSave.Cs.Selector;
     RtlZeroMemory(Frame->Fill1, sizeof(Frame->Fill1));
     Frame->Eflags  = (UINT32)StateSave->Rflags;

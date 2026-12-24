@@ -251,6 +251,7 @@ TestGetEprocessAndCr3(
     UINT64 SysCr3 = 0;
     UINT64 BadOut = 0;
     UINT32 Status;
+    BOOL EprocOk = TRUE;
 
     *OutSelfCr3 = 0;
     *OutSystemCr3 = 0;
@@ -261,7 +262,7 @@ TestGetEprocessAndCr3(
     {
         LOG_FAIL("HvCallGetEprocess(0)", "Expected INVALID_PARAMETER, got %s",
                  HvStatusToString(Status));
-        return;
+        EprocOk = FALSE;
     }
 
     Status = HvGetEprocess(GetCurrentProcessId(), &SelfEproc);
@@ -269,7 +270,7 @@ TestGetEprocessAndCr3(
     {
         LOG_FAIL("HvCallGetEprocess(self)", "Status=%s Eprocess=0x%016llX",
                  HvStatusToString(Status), SelfEproc);
-        return;
+        EprocOk = FALSE;
     }
 
     Status = HvGetEprocess(4, &SysEproc);
@@ -277,10 +278,13 @@ TestGetEprocessAndCr3(
     {
         LOG_FAIL("HvCallGetEprocess(System)", "Status=%s Eprocess=0x%016llX",
                  HvStatusToString(Status), SysEproc);
-        return;
+        EprocOk = FALSE;
     }
 
-    LOG_PASS("HvCallGetEprocess", "Self=0x%016llX System=0x%016llX", SelfEproc, SysEproc);
+    if (EprocOk)
+    {
+        LOG_PASS("HvCallGetEprocess", "Self=0x%016llX System=0x%016llX", SelfEproc, SysEproc);
+    }
 
     /* Negative check: EPROCESS 0 must fail */
     Status = HvGetCr3(0, &BadOut);
@@ -291,25 +295,34 @@ TestGetEprocessAndCr3(
         return;
     }
 
-    Status = HvGetCr3(SelfEproc, &SelfCr3);
-    if (Status != HV_STATUS_SUCCESS || (SelfCr3 & ~0xFFFULL) == 0)
+    if (SelfEproc != 0)
     {
-        LOG_FAIL("HvCallGetCr3(self)", "Status=%s Cr3=0x%016llX",
-                 HvStatusToString(Status), SelfCr3);
-        return;
+        Status = HvGetCr3(SelfEproc, &SelfCr3);
+        if (Status != HV_STATUS_SUCCESS || (SelfCr3 & ~0xFFFULL) == 0)
+        {
+            LOG_FAIL("HvCallGetCr3(self)", "Status=%s Cr3=0x%016llX",
+                     HvStatusToString(Status), SelfCr3);
+            return;
+        }
+        *OutSelfCr3 = SelfCr3;
     }
 
-    Status = HvGetCr3(SysEproc, &SysCr3);
-    if (Status != HV_STATUS_SUCCESS || (SysCr3 & ~0xFFFULL) == 0)
+    if (SysEproc != 0)
     {
-        LOG_FAIL("HvCallGetCr3(System)", "Status=%s Cr3=0x%016llX",
-                 HvStatusToString(Status), SysCr3);
-        return;
+        Status = HvGetCr3(SysEproc, &SysCr3);
+        if (Status != HV_STATUS_SUCCESS || (SysCr3 & ~0xFFFULL) == 0)
+        {
+            LOG_FAIL("HvCallGetCr3(System)", "Status=%s Cr3=0x%016llX",
+                     HvStatusToString(Status), SysCr3);
+            return;
+        }
+        *OutSystemCr3 = SysCr3;
     }
 
-    *OutSelfCr3 = SelfCr3;
-    *OutSystemCr3 = SysCr3;
-    LOG_PASS("HvCallGetCr3", "SelfCR3=0x%016llX SystemCR3=0x%016llX", SelfCr3, SysCr3);
+    if (SelfCr3 != 0 && SysCr3 != 0)
+    {
+        LOG_PASS("HvCallGetCr3", "SelfCR3=0x%016llX SystemCR3=0x%016llX", SelfCr3, SysCr3);
+    }
 }
 
 static
@@ -399,11 +412,14 @@ TestNptHookAndUnhook(
     /* mov eax, 0x22222222; ret */
     static const UINT8 PatchStub[6] = { 0xB8, 0x22, 0x22, 0x22, 0x22, 0xC3 };
 
+    UINT8 LocalPatch[6];
     UINT8* Page = NULL;
     PFN_STUB Fn = NULL;
     UINT32 Status;
     UINT32 ExecResult;
     UINT32 ReadImm;
+
+    memcpy(LocalPatch, PatchStub, sizeof(LocalPatch));
 
     if (SelfCr3 == 0)
     {
@@ -431,8 +447,8 @@ TestNptHookAndUnhook(
     Status = HvInstallNptHook(
         SelfCr3,
         (UINT64)(ULONG_PTR)Page,
-        PatchStub,
-        sizeof(PatchStub),
+        LocalPatch,
+        sizeof(LocalPatch),
         0);
 
     if (Status != HV_STATUS_SUCCESS)
@@ -485,34 +501,38 @@ TestHideMemoryCalls(
     _In_ UINT64 SelfCr3
     )
 {
-    /* mov eax, 0x33333333; ret */
-    static const UINT8 StubA[6] = { 0xB8, 0x33, 0x33, 0x33, 0x33, 0xC3 };
     /* mov eax, 0x44444444; ret */
     static const UINT8 StubB[6] = { 0xB8, 0x44, 0x44, 0x44, 0x44, 0xC3 };
 
-    UINT8* PageA = (UINT8*)VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    UINT8* PageA = (UINT8*)VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     UINT8* PageB = (UINT8*)VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     UINT32 PagesHidden = 0;
     UINT32 Status;
 
-    if (PageA != NULL)
+    /* HvCallHideMemory walks SystemCr3 (kernel VAs): test invalid args and
+     * verify an unmapped-in-SystemCr3 usermode VA returns PagesHidden == 0. */
+    Status = HvCall(HvCallHideMemory, NULL, NULL);
+    if (Status != HV_STATUS_INVALID_PARAMETER)
     {
-        PFN_STUB FnA = (PFN_STUB)(PVOID)PageA;
-        volatile UINT64* MarkerA = (volatile UINT64*)(PageA + 0x100);
-        memcpy(PageA, StubA, sizeof(StubA));
-        *MarkerA = 0xA5A5A5A55A5A5A5AULL;
-
+        LOG_FAIL("HvCallHideMemory(NULL)", "Expected INVALID_PARAMETER, got %s",
+                 HvStatusToString(Status));
+    }
+    else if (PageA != NULL)
+    {
+        *(volatile UINT64*)PageA = 0xA5A5A5A55A5A5A5AULL;
+        PagesHidden = 0xFFFFFFFFU;
         Status = HvHideMemory((UINT64)(ULONG_PTR)PageA, 0x1000, &PagesHidden);
-        if (Status == HV_STATUS_SUCCESS && PagesHidden >= 1 &&
-            *MarkerA == 0ULL && FnA() == 0x33333333U)
+        if (Status == HV_STATUS_SUCCESS && PagesHidden == 0 &&
+            *(volatile UINT64*)PageA == 0xA5A5A5A55A5A5A5AULL)
         {
-            LOG_PASS("HvCallHideMemory", "PagesHidden=%u Read=0 Exec=0x33333333", PagesHidden);
+            LOG_PASS("HvCallHideMemory", "SystemCr3 check passed (PagesHidden=0 on UM VA)");
         }
         else
         {
-            LOG_FAIL("HvCallHideMemory", "Status=%s PagesHidden=%u Marker=0x%016llX",
-                     HvStatusToString(Status), PagesHidden, *MarkerA);
+            LOG_FAIL("HvCallHideMemory", "Status=%s PagesHidden=%u",
+                     HvStatusToString(Status), PagesHidden);
         }
+        VirtualFree(PageA, 0, MEM_RELEASE);
     }
     else
     {
@@ -775,6 +795,7 @@ main(
         }
     }
 
+    setvbuf(stdout, NULL, _IONBF, 0);
     QueryEnvironmentInfo(&Env);
 
     printf("=== Type2-AMD-HV Usermode Hypercall Test Suite ===\n");
@@ -789,6 +810,7 @@ main(
 
     if (RunUnload)
     {
+        printf("[RUN ] HvCallUnload\n");
         TestUnloadAllCores(&Env);
         if (RequireHv && g_Stats.Passed == 0 && g_Stats.Failed == 0)
         {
@@ -799,8 +821,10 @@ main(
         return (g_Stats.Failed > 0) ? 1 : 0;
     }
 
+    printf("[RUN ] SharedAbi.Layout\n");
     TestSharedAbiLayout();
 
+    printf("[RUN ] HvCallPing\n");
     HvActive = TestPingAndProbe(&Env);
     if (!HvActive)
     {
@@ -813,14 +837,23 @@ main(
         return (g_Stats.Failed > 0) ? 1 : 0;
     }
 
+    printf("[RUN ] InvalidMagic.#UD\n");
     TestInvalidMagicUd();
+
+    printf("[RUN ] HvCallGetEprocess / HvCallGetCr3\n");
     TestGetEprocessAndCr3(&SelfCr3, &SystemCr3);
+
+    printf("[RUN ] HvCallReadVirtualMemory / HvCallWriteVirtualMemory\n");
     TestReadWriteVirtualMemory(SelfCr3);
+
+    printf("[RUN ] HvCallInstallNptHook / HvCallRemoveNptHook\n");
     TestNptHookAndUnhook(SelfCr3);
 
     if (!SkipHide)
     {
+        printf("[RUN ] HvCallHideMemory / HvCallHideProcessMemory\n");
         TestHideMemoryCalls(SelfCr3);
+        printf("[RUN ] HvCallHideHypervisor\n");
         TestHideHypervisor();
     }
     else

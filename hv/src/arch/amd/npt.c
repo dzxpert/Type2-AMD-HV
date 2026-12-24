@@ -175,62 +175,6 @@ NptAllocateAndBuild(
     NptiPrepareTableSet(&Npt->Sets[NPT_TABLE_MAIN],  TRUE);   /* RWX */
     NptiPrepareTableSet(&Npt->Sets[NPT_TABLE_HOOKS], FALSE);  /* RW+NX */
 
-    /*
-     * Scatter NX=1 across NPT_MAIN at random PAs. A PTE walk that finds
-     * an NX=1 page on what looks like executable code is suspicious;
-     * adding 64 random decoys makes NX=1 uninformative - it might be a
-     * real hook, or it might just be a decoy.
-     *
-     * Decoy faults are not in g_NptHooks[] (NptDispatchInterception
-     * won't fire) and fall through to the standard NPF→swap path, so
-     * they look identical to real hooks at the CPU level.
-     *
-     * The corresponding 2MB PDE in npt_hooks is also split and NX
-     * cleared on all 512 PTEs - otherwise the post-swap instruction
-     * would fault again (npt_hooks is globally NX) and we'd loop.
-     * Vol 2 §5.3.2 p.132: NX is per-PTE; the CPU doesn't distinguish
-     * intentional from incidental NX.
-     */
-    {
-        UINT32 DecoyCount = 64;
-        UINT32 Seed = (UINT32)(__rdtsc() ^ ((UINT64)Npt >> 32) ^ 0xA5A5A5A5);
-        UINT32 d;
-
-        for (d = 0; d < DecoyCount; d++)
-        {
-            UINT64 DecoyGpa = ((UINT64)Seed % NPT_PDE_COUNT) << 21;
-            DecoyGpa |= ((UINT64)(Seed >> 9) % 512) << 12;
-            Seed = Seed * 1103515245 + 12345;
-
-            /*
-             * npt_main: mark the PTE NX=1. NptAssignPte forces a split.
-             */
-            (VOID)NptAssignPte(&Npt->Sets[NPT_TABLE_MAIN], Npt,
-                                DecoyGpa, TRUE, TRUE, FALSE);
-
-            /*
-             * npt_hooks: split the same 2MB PDE, clear NX on all 512
-             * PTEs so the post-swap instruction can execute.
-             */
-            {
-                NPT_ADDRESS Addr;
-                PNPT_PTE PteHooks;
-                PNPT_PTE PtBase;
-                INT32 k;
-
-                Addr.Value = DecoyGpa;
-                PteHooks = NptGetPte(&Npt->Sets[NPT_TABLE_HOOKS], Npt,
-                                     DecoyGpa, TRUE, FALSE);
-                if (PteHooks == NULL)
-                    continue;
-
-                PtBase = PteHooks - Addr.PtIndex;
-                for (k = 0; k < 512; k++)
-                    PtBase[k].ExecuteDisable = 0;
-            }
-        }
-    }
-
     *Context = Npt;
     *Ncr3    = Npt->Sets[NPT_TABLE_MAIN].Ncr3;
 
@@ -316,7 +260,6 @@ NptSplitPde(
     if (FreeIdx >= NPT_FREE_PAGE_COUNT || Npt->FreePageVa[FreeIdx] == NULL)
     {
         InterlockedDecrement64(&Npt->FreePagesUsed);
-        HvLog("NptSplitPde: out of free pages\n");
         return NULL;
     }
 
