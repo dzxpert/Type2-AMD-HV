@@ -343,3 +343,17 @@ HvHideHypervisor(
     }
     return Status;
 }
+
+/**
+ * HvCallUnload (0x000C)
+ * Devirtualizes the calling logical processor and clears HV state when all
+ * cores have exited virtualization.
+ */
+HV_INLINE
+UINT32
+HvUnload(
+    VOID
+    )
+{
+    return HvCall(HvCallUnload, NULL, NULL);
+}

@@ -600,11 +600,128 @@ TestDevirtualize(
 
 static
 VOID
+TestUnloadAllCores(
+    _In_ const ENV_INFO* Env
+    )
+{
+    HV_HYPERCALL_REQUEST UnloadReq = HvMakeHypercallRequest(HvCallUnload);
+    HV_HYPERCALL_REQUEST PingReq = HvMakeHypercallRequest(HvCallPing);
+    WORD GroupCount = GetActiveProcessorGroupCount();
+    GROUP_AFFINITY OrigAffinity;
+    BOOL HasOrigAffinity;
+    UINT32 TotalCores = 0;
+    UINT32 UnloadedCount = 0;
+    UINT32 InactiveCount = 0;
+    UINT32 ErrorCount = 0;
+    WORD Group;
+
+    HasOrigAffinity = GetThreadGroupAffinity(GetCurrentThread(), &OrigAffinity);
+
+    for (Group = 0; Group < GroupCount; Group++)
+    {
+        DWORD ProcCount = GetActiveProcessorCount(Group);
+        DWORD Proc;
+
+        for (Proc = 0; Proc < ProcCount; Proc++)
+        {
+            GROUP_AFFINITY TargetAffinity;
+            UINT32 Status = 0;
+            DWORD Exc = 0;
+
+            memset(&TargetAffinity, 0, sizeof(TargetAffinity));
+            TargetAffinity.Group = Group;
+            TargetAffinity.Mask = ((KAFFINITY)1ULL) << Proc;
+
+            if (!SetThreadGroupAffinity(GetCurrentThread(), &TargetAffinity, NULL))
+            {
+                ErrorCount++;
+                printf("[FAIL] HvCallUnload(g%u:c%lu)  SetThreadGroupAffinity failed (%lu)\n",
+                       (unsigned)Group, Proc, GetLastError());
+                continue;
+            }
+
+            TotalCores++;
+
+            if (!SafeVmmcall(UnloadReq.Value, NULL, NULL, &Status, &Exc))
+            {
+                if (Exc == EXCEPTION_ILLEGAL_INSTRUCTION)
+                {
+                    InactiveCount++;
+                }
+                else
+                {
+                    ErrorCount++;
+                    printf("[FAIL] HvCallUnload(g%u:c%lu)  Exception 0x%08lX\n",
+                           (unsigned)Group, Proc, Exc);
+                }
+                continue;
+            }
+
+            if (Status == HV_STATUS_SUCCESS)
+            {
+                UnloadedCount++;
+            }
+            else if (Status == 0xFFFFFFFFU && Env->HvPresent)
+            {
+                InactiveCount++;
+            }
+            else
+            {
+                ErrorCount++;
+                printf("[FAIL] HvCallUnload(g%u:c%lu)  Returned %s (0x%08X)\n",
+                       (unsigned)Group, Proc, HvStatusToString(Status), Status);
+            }
+        }
+    }
+
+    if (HasOrigAffinity)
+    {
+        SetThreadGroupAffinity(GetCurrentThread(), &OrigAffinity, NULL);
+    }
+
+    if (ErrorCount > 0)
+    {
+        LOG_FAIL("HvCallUnload",
+                 "Cores=%u Unloaded=%u AlreadyInactive=%u Errors=%u",
+                 TotalCores, UnloadedCount, InactiveCount, ErrorCount);
+        return;
+    }
+
+    if (UnloadedCount == 0 && InactiveCount == TotalCores)
+    {
+        LOG_SKIP("HvCallUnload",
+                 "Hypervisor was not active on any of %u logical CPUs", TotalCores);
+        return;
+    }
+
+    /* Confirm current core no longer responds to HvCallPing */
+    {
+        UINT32 PingStatus = 0;
+        DWORD PingExc = 0;
+        BOOL Responded = SafeVmmcall(PingReq.Value, NULL, NULL, &PingStatus, &PingExc);
+
+        if (Responded && PingStatus == HV_STATUS_SUCCESS)
+        {
+            LOG_FAIL("HvCallUnload",
+                     "Unloaded %u/%u cores, but HvCallPing still succeeded",
+                     UnloadedCount, TotalCores);
+            return;
+        }
+    }
+
+    LOG_PASS("HvCallUnload",
+             "Unloaded %u/%u logical CPUs (inactive=%u)",
+             UnloadedCount, TotalCores, InactiveCount);
+}
+
+static
+VOID
 PrintUsage(
     _In_ const char* ExeName
     )
 {
-    printf("Usage: %s [options]\n", ExeName);
+    printf("Usage: %s [unload] [options]\n", ExeName);
+    printf("  unload         Issue HvCallUnload across all logical CPUs and exit\n");
     printf("  --require-hv   Exit with non-zero status if hypervisor is not active\n");
     printf("  --skip-hide    Skip HvCallHideMemory / HvCallHideProcessMemory / HvCallHideHypervisor\n");
     printf("  --devirt       Also test HvCallDevirtualize on the calling core at the end\n");
@@ -620,6 +737,7 @@ main(
     BOOL RequireHv = FALSE;
     BOOL SkipHide = FALSE;
     BOOL RunDevirt = FALSE;
+    BOOL RunUnload = FALSE;
     BOOL HvActive = FALSE;
     ENV_INFO Env;
     UINT64 SelfCr3 = 0;
@@ -628,7 +746,11 @@ main(
 
     for (i = 1; i < argc; i++)
     {
-        if (strcmp(argv[i], "--require-hv") == 0)
+        if (strcmp(argv[i], "unload") == 0 || strcmp(argv[i], "--unload") == 0)
+        {
+            RunUnload = TRUE;
+        }
+        else if (strcmp(argv[i], "--require-hv") == 0)
         {
             RequireHv = TRUE;
         }
@@ -664,6 +786,18 @@ main(
            Env.HvPresent ? "yes (" : "no",
            Env.HvPresent ? (Env.HvVendor[0] ? Env.HvVendor : "unknown") : "",
            Env.HvPresent ? ")" : "");
+
+    if (RunUnload)
+    {
+        TestUnloadAllCores(&Env);
+        if (RequireHv && g_Stats.Passed == 0 && g_Stats.Failed == 0)
+        {
+            g_Stats.Failed++;
+        }
+        printf("\nSummary: %u passed, %u failed, %u skipped\n",
+               g_Stats.Passed, g_Stats.Failed, g_Stats.Skipped);
+        return (g_Stats.Failed > 0) ? 1 : 0;
+    }
 
     TestSharedAbiLayout();
 

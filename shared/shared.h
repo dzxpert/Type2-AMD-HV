@@ -61,6 +61,7 @@ typedef enum _HV_HYPERCALL_CODE {
     HvCallHideMemory            = 0x0009,
     HvCallHideProcessMemory     = 0x000A,
     HvCallHideHypervisor        = 0x000B,
+    HvCallUnload                = 0x000C,
 } HV_HYPERCALL_CODE;
 
 #define HV_STATUS_SUCCESS               0x00000000

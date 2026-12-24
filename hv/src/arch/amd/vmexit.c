@@ -547,6 +547,38 @@ SvmiHandleVmmcall(
         Vcore->Storage.StopHv = 1;
         break;
 
+    case HvCallUnload:
+    {
+        UINT32 CpuIdx = KeGetCurrentProcessorNumberEx(NULL);
+        BOOLEAN AnyActive = FALSE;
+        UINT32 i;
+
+        if (g_HvContext.VcpuArray != NULL)
+        {
+            if (CpuIdx < g_HvContext.CpuCount)
+            {
+                g_HvContext.VcpuArray[CpuIdx].Virtualized = FALSE;
+            }
+
+            for (i = 0; i < g_HvContext.CpuCount; i++)
+            {
+                if (g_HvContext.VcpuArray[i].Virtualized)
+                {
+                    AnyActive = TRUE;
+                    break;
+                }
+            }
+        }
+
+        if (!AnyActive)
+        {
+            g_HvContext.Initialized = FALSE;
+        }
+
+        Vcore->Storage.StopHv = 1;
+        break;
+    }
+
     case HvCallReadVirtualMemory:
     {
         PHV_RW_MEMORY_REQUEST Req;
