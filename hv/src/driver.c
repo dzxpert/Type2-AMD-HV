@@ -35,14 +35,15 @@ DriverEntry(
 
     HvLog("DriverEntry\n");
 
-    if (DriverObject != NULL)
+    if (DriverObject != NULL && MmIsAddressValid(DriverObject))
     {
         if (*(UINT16 *)DriverObject == 0x5A4D)
         {
             /* Manual mapper (kdmapper) passes the PE image base in DriverObject. */
             DriverBase = (PVOID)DriverObject;
         }
-        else if (DriverObject->Type == IO_TYPE_DRIVER &&
+        else if (MmIsAddressValid((PUCHAR)DriverObject + sizeof(DRIVER_OBJECT) - 1) &&
+                 DriverObject->Type == IO_TYPE_DRIVER &&
                  DriverObject->Size == sizeof(DRIVER_OBJECT))
         {
             /* Standard IoManager / SCM load with a real DRIVER_OBJECT. */
@@ -52,7 +53,9 @@ DriverEntry(
         }
     }
 
-    if (DriverBase == NULL && *(UINT16 *)__ImageBase == 0x5A4D)
+    if (DriverBase == NULL &&
+        MmIsAddressValid(__ImageBase) &&
+        *(UINT16 *)__ImageBase == 0x5A4D)
     {
         DriverBase = (PVOID)__ImageBase;
     }
