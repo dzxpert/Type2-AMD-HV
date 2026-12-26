@@ -353,6 +353,7 @@ SvmHandleVmexit(
     case SVM_EXIT_VMRUN:
         break;
 
+    case SVM_EXIT_SHUTDOWN:
     case SVM_EXIT_INVALID:
         if (CpuIdx < g_HvContext.CpuCount && g_HvContext.VcpuArray != NULL)
         {
@@ -410,15 +411,14 @@ SvmiHandleMsr(
     MsrIndex = (UINT32)Ctx->Rcx;
     IsWrite  = (BOOLEAN)(Control->ExitInfo1 & 1);
 
-    /* Validate MSR range - inject #GP for out-of-range MSRs */
-    if (!((MsrIndex <= 0x00001FFF) ||
-          ((MsrIndex >= 0xC0000000) && (MsrIndex <= 0xC0001FFF)) ||
-          ((MsrIndex >= 0xC0010000) && (MsrIndex <= 0xC0011FFF))))
-    {
-        SvmiInjectException(Vcore, EXCEPTION_VECTOR_GP, TRUE, TRUE);
-        return;
-    }
-
+    /*
+     * Do NOT blindly reject MSRs outside the three AMD MSRPM ranges
+     * (0000-1FFF, C0000000-C0001FFF, C0010000-C0011FFF). Under nested
+     * virtualization (e.g. VMware/Hyper-V), AMD SVM always intercepts
+     * hypervisor synthetic MSRs such as 0x400000B1 (HV_X64_MSR_STIMER0_COUNT),
+     * which Windows 11 writes directly. Pass them through safely and only
+     * reflect #GP if the underlying CPU/hypervisor itself faults.
+     */
     if (!IsWrite)
     {
         switch (MsrIndex)
@@ -435,9 +435,15 @@ SvmiHandleMsr(
 
         default:
         {
-            Value = __readmsr(MsrIndex);
-            StateSave->Rax = (UINT32)(Value & 0xFFFFFFFF);
-            Ctx->Rdx       = (UINT32)(Value >> 32);
+            if (AsmSafeRdmsr(MsrIndex, &Value))
+            {
+                StateSave->Rax = (UINT32)(Value & 0xFFFFFFFF);
+                Ctx->Rdx       = (UINT32)(Value >> 32);
+            }
+            else
+            {
+                SvmiInjectException(Vcore, EXCEPTION_VECTOR_GP, TRUE, TRUE);
+            }
             break;
         }
         }
@@ -465,7 +471,10 @@ SvmiHandleMsr(
             break;
 
         default:
-            __writemsr(MsrIndex, Value);
+            if (!AsmSafeWrmsr(MsrIndex, Value))
+            {
+                SvmiInjectException(Vcore, EXCEPTION_VECTOR_GP, TRUE, TRUE);
+            }
             break;
         }
     }
@@ -955,13 +964,15 @@ SvmiHandleStopHv(
     StateSave = &Vcore->GuestVmcb.StateSave;
 
     /* Set return value for the caller */
-    Vcore->GuestContext.Rax = (Control->ExitCode == SVM_EXIT_INVALID)
+    Vcore->GuestContext.Rax = (Control->ExitCode == SVM_EXIT_INVALID ||
+                               Control->ExitCode == SVM_EXIT_SHUTDOWN)
                                   ? HV_STATUS_NOT_SUPPORTED
                                   : HV_STATUS_SUCCESS;
 
     /* Fill machine frame for iretq */
     Frame = &Vcore->MachineFrame;
-    Frame->Rip     = (Control->ExitCode == SVM_EXIT_INVALID)
+    Frame->Rip     = (Control->ExitCode == SVM_EXIT_INVALID ||
+                      Control->ExitCode == SVM_EXIT_SHUTDOWN)
                          ? StateSave->Rip
                          : Control->NRip;
     Frame->Cs      = Vcore->GuestVmcb.StateSave.Cs.Selector;

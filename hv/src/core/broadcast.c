@@ -26,13 +26,17 @@ BroadcastiDpcRoutine(
     UINT32 CpuIndex;
     PVCPU_CONTEXT Vcpu;
 
+    PROCESSOR_NUMBER ProcNum;
+    UINT32 GlobalIdx;
+
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
     Ctx = (PBROADCAST_CONTEXT)DeferredContext;
-    CpuIndex = KeGetCurrentProcessorNumberEx(NULL);
-    Vcpu = &Ctx->VcpuArray[CpuIndex];
+    CpuIndex = KeGetCurrentProcessorNumberEx(&ProcNum);
+    GlobalIdx = KeGetProcessorIndexFromNumber(&ProcNum);
+    Vcpu = &Ctx->VcpuArray[GlobalIdx];
 
     if (Ctx->IsVirtualize)
     {

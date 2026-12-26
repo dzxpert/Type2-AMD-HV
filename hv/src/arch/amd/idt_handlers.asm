@@ -93,10 +93,13 @@ AsmIdtGenericErrorHandler PROC
     push    r14
     push    r15
 
+    ; Error-code exceptions push 6 qwords (0x30 bytes), leaving RSP 16-byte
+    ; aligned. Pushing 15 GPRs (0x78 bytes) shifts RSP to 16n+8, so reserve
+    ; 0x28 bytes (shadow space + 8-byte alignment pad) before the call.
     mov     rcx, rsp
-    sub     rsp, 20h
+    sub     rsp, 28h
     call    SvmIdtHandleFaultError
-    add     rsp, 20h
+    add     rsp, 28h
 
     ; Unreachable: SvmIdtHandleFaultError bugchecks.
     pop     r15

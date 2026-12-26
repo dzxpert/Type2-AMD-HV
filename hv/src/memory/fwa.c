@@ -50,6 +50,17 @@ FwaInitialize(
         return STATUS_UNSUCCESSFUL;
     }
 
+    {
+        UINT32 RangeIdx;
+        for (RangeIdx = 0; Pmr[RangeIdx].NumberOfBytes.QuadPart != 0; RangeIdx++)
+            ;
+        if (RangeIdx < 3)
+        {
+            ExFreePool(Pmr);
+            return STATUS_SUCCESS;
+        }
+    }
+
     /*
      * Skip the first two ranges - they typically cover low memory
      * (< 1 MB legacy area) and the main RAM block.  Gaps between

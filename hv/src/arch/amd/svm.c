@@ -381,10 +381,11 @@ SvmVirtualizeCpu(
      * SVM_EXIT_INVALID). CPU is back to native mode.
      */
     Vcpu->Virtualized = FALSE;
-    if (Vcore->GuestVmcb.Control.ExitCode == SVM_EXIT_INVALID)
+    if (Vcore->GuestVmcb.Control.ExitCode == SVM_EXIT_INVALID ||
+        Vcore->GuestVmcb.Control.ExitCode == SVM_EXIT_SHUTDOWN)
     {
-        HvLog("SvmVirtualizeCpu: CPU %u VMRUN failed (SVM_EXIT_INVALID)\n",
-              Vcpu->CpuIndex);
+        HvLog("SvmVirtualizeCpu: CPU %u VMRUN failed (ExitCode=0x%llX)\n",
+              Vcpu->CpuIndex, Vcore->GuestVmcb.Control.ExitCode);
         return STATUS_UNSUCCESSFUL;
     }
 

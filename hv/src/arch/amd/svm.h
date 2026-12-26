@@ -573,5 +573,12 @@ VOID     SvmInvalidateTlb(_In_ PVOID Ctx);
 extern VOID AsmSvmLaunchVm(_In_ UINT64 *pGuestVmcbPa);
 extern VOID AsmSvmVmmcall(_In_ UINT64 Rcx, _In_ UINT64 Rdx);
 extern VOID AsmSvmInvlpga(_In_ UINT64 VirtualAddress, _In_ UINT32 Asid);
+extern BOOLEAN AsmSafeRdmsr(_In_ UINT32 Msr, _Out_ UINT64 *OutValue);
+extern BOOLEAN AsmSafeWrmsr(_In_ UINT32 Msr, _In_ UINT64 Value);
+
+extern UINT8 AsmSafeRdmsrFault[];
+extern UINT8 AsmSafeRdmsrRecover[];
+extern UINT8 AsmSafeWrmsrFault[];
+extern UINT8 AsmSafeWrmsrRecover[];
 
 #pragma warning(pop)

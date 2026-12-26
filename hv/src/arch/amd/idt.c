@@ -124,12 +124,15 @@ SvmiSehWalkException(
     UINT32 i, j;
 
     ImageBase = (UINT64)g_HvContext.DriverBase;
-    if (ImageBase == 0)
+    if (ImageBase == 0 || FaultRip < ImageBase)
+        return FALSE;
+
+    DosHeader = (PIMAGE_DOS_HEADER)ImageBase;
+    if (DosHeader->e_magic != 0x5A4D)
         return FALSE;
 
     Rva = (UINT32)(FaultRip - ImageBase);
 
-    DosHeader = (PIMAGE_DOS_HEADER)ImageBase;
     NtHeaders = (PIMAGE_NT_HEADERS64)(ImageBase + DosHeader->e_lfanew);
 
     ExceptionDir = &NtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
@@ -291,16 +294,13 @@ SvmIdtHandleFault(
         return;
     }
 
-    /* No SEH handler - unrecoverable VMM fault */
+    /* No SEH handler - unrecoverable VMM fault.
+     * Re-enable GIF before logging and bugchecking so KeBugCheckEx's
+     * cross-core IPIs (and DbgPrintEx) don't deadlock with GIF=0. */
+    __svm_stgi();
+
     HvLog("HOST FAULT: RIP=%016llX RSP=%016llX RFLAGS=%016llX\n",
           Regs->Rip, Regs->Rsp, Regs->Rflags);
-
-    /*
-     * Re-enable GIF so KeBugCheckEx's cross-core IPIs can be delivered.
-     * STGI alone is sufficient - RFLAGS.IF state is irrelevant for the
-     * bugcheck path (the system is going down regardless).
-     */
-    __svm_stgi();
 
     KeBugCheckEx(
         (ULONG)HV_BUGCHECK_HOST_EXCEPTION,
@@ -321,6 +321,19 @@ SvmIdtHandleFaultError(
 {
     UINT64 NewRip;
 
+    /* Explicit fault-fixup for safe RDMSR/WRMSR passthrough (no PE/SEH dependency) */
+    if (Regs->Rip == (UINT64)AsmSafeRdmsrFault)
+    {
+        Regs->Rip = (UINT64)AsmSafeRdmsrRecover;
+        return;
+    }
+
+    if (Regs->Rip == (UINT64)AsmSafeWrmsrFault)
+    {
+        Regs->Rip = (UINT64)AsmSafeWrmsrRecover;
+        return;
+    }
+
     /* Try SEH recovery - find __try/__except covering the faulting RIP */
     if (SvmiSehWalkException(Regs->Rip, &NewRip))
     {
@@ -328,16 +341,13 @@ SvmIdtHandleFaultError(
         return;
     }
 
-    /* No SEH handler - unrecoverable VMM fault */
+    /* No SEH handler - unrecoverable VMM fault.
+     * Re-enable GIF before logging and bugchecking so KeBugCheckEx's
+     * cross-core IPIs (and DbgPrintEx) don't deadlock with GIF=0. */
+    __svm_stgi();
+
     HvLog("HOST FAULT: RIP=%016llX error=0x%llX RSP=%016llX\n",
           Regs->Rip, Regs->ErrorCode, Regs->Rsp);
-
-    /*
-     * Re-enable GIF so KeBugCheckEx's cross-core IPIs can be delivered.
-     * STGI alone is sufficient - RFLAGS.IF state is irrelevant for the
-     * bugcheck path (the system is going down regardless).
-     */
-    __svm_stgi();
 
     KeBugCheckEx(
         (ULONG)HV_BUGCHECK_HOST_EXCEPTION,

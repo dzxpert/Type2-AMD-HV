@@ -193,6 +193,46 @@ AsmSvmInvlpga PROC
 
 AsmSvmInvlpga ENDP
 
+; BOOLEAN AsmSafeRdmsr(UINT32 Msr, UINT64 *OutValue)
+;   ECX = MSR index, RDX = pointer to output UINT64
+;   Returns AL = 1 on success, 0 if #GP (recovered via fault-fixup in idt.c).
+PUBLIC AsmSafeRdmsrFault
+PUBLIC AsmSafeRdmsrRecover
+AsmSafeRdmsr PROC
+
+    mov     r8, rdx
+AsmSafeRdmsrFault::
+    rdmsr
+    shl     rdx, 32
+    or      rax, rdx
+    mov     qword ptr [r8], rax
+    mov     al, 1
+    ret
+AsmSafeRdmsrRecover::
+    xor     eax, eax
+    ret
+
+AsmSafeRdmsr ENDP
+
+; BOOLEAN AsmSafeWrmsr(UINT32 Msr, UINT64 Value)
+;   ECX = MSR index, RDX = value to write
+;   Returns AL = 1 on success, 0 if #GP (recovered via fault-fixup in idt.c).
+PUBLIC AsmSafeWrmsrFault
+PUBLIC AsmSafeWrmsrRecover
+AsmSafeWrmsr PROC
+
+    mov     eax, edx
+    shr     rdx, 32
+AsmSafeWrmsrFault::
+    wrmsr
+    mov     al, 1
+    ret
+AsmSafeWrmsrRecover::
+    xor     eax, eax
+    ret
+
+AsmSafeWrmsr ENDP
+
 ; Segment register shims used by host IDT setup.
 ; MSVC does not expose __readcs / __readds / etc. as intrinsics in
 ; kernel mode, so we provide them here. The original implementations
